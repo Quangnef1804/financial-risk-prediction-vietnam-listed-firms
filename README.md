@@ -286,6 +286,95 @@ Z <= 1.81
 
 Altman baseline được lưu cùng bảng evaluation để dễ so sánh các metric như AUC, F1, F2, precision, recall, specificity và accuracy.
 
+## API Dự Báo (Serving)
+
+API phục vụ mô hình XGBoost đã hiệu chuẩn để dự báo rủi ro cho doanh nghiệp mới từ số liệu tài chính do người dùng nhập. Code nằm trong `src/api/`, dùng FastAPI.
+
+Nguyên tắc: suy luận stateless, nạp artifact một lần lúc khởi động, áp dụng đúng chuỗi biến đổi đã đóng băng từ lúc train (train/serve nhất quán). Nhãn `Risk` nghĩa là rủi ro ROS năm sau dưới 5%, không phải dự báo phá sản.
+
+Quan trọng về đơn vị: mọi số tiền nhập vào API phải cùng đơn vị VND (đồng), giống tập train. Các biến tỷ số không đổi theo đơn vị nhưng `SIZE = ln(tổng tài sản)` thì có — nhập sai đơn vị sẽ làm dự báo lệch.
+
+### Cài đặt thêm dependency API
+
+```powershell
+pip install fastapi "uvicorn[standard]" shap httpx
+```
+
+### Sinh serving config (chạy lại khi train/calibrate thay đổi)
+
+```powershell
+python src/api/build_serving_config.py
+```
+
+Bước này đọc `preprocessing_config.json`, `X_train.csv`, `DATA_SUPERVISED.xlsx` và model đã hiệu chuẩn, rồi gom vào một file contract duy nhất:
+
+```text
+src/output/models/serving_config.json
+  - đơn vị tiền tệ (VND) + tham số winsorize/log
+  - envelope từng biến (để kiểm tra OOD)
+  - ngưỡng phân loại + base-rate is_HNX
+```
+
+### Khởi động API
+
+```powershell
+python -m uvicorn api.main:app --app-dir src --reload
+```
+
+Sau khi chạy:
+
+```text
+http://127.0.0.1:8000/       # giao diện web nhập số liệu và xem kết quả
+http://127.0.0.1:8000/docs   # Swagger UI (thử API trực tiếp)
+```
+
+Giao diện web (`src/api/static/index.html`) là một trang tĩnh gọi thẳng API cùng origin: nhập 6 số liệu tài chính (đơn vị VND) + sàn niêm yết, bấm Dự báo để xem kết quả. Kết quả gồm thước xác suất (gauge) với vạch ngưỡng, biểu đồ radar hồ sơ chỉ số so với trung vị ngành, biểu đồ SHAP đóng góp từng biến, phần nhận định theo văn phong phân tích, danh sách đề xuất, và bảng chỉ số kèm percentile. Các biểu đồ vẽ bằng SVG thuần, không phụ thuộc thư viện ngoài.
+
+### Endpoints
+
+```text
+GET  /health         # liveness + trạng thái model
+GET  /model/info     # feature, threshold, đơn vị, envelope tóm tắt
+POST /predict        # dự báo 1 doanh nghiệp (query ?explain=none|shap)
+POST /predict/batch  # dự báo nhiều doanh nghiệp
+```
+
+Input `/predict` (đơn vị VND): `revenue`, `pre_tax_profit`, `current_assets`, `short_term_debt`, `total_assets`, `total_liabilities`, `exchange` (HNX | HOSE | UNLISTED).
+
+Output: `probability` (xác suất đã hiệu chuẩn), `label` (Risk | Non-risk), `threshold`, `confidence` (high | low theo kiểm tra OOD), `raw_ratios`, `features`, `explanation`, `warnings`, và `shap` nếu bật `?explain=shap`.
+
+Ví dụ gọi thử:
+
+```powershell
+$body = @{ revenue=1e12; pre_tax_profit=8e10; current_assets=5e11;
+           short_term_debt=3e11; total_assets=2e12; total_liabilities=9e11; exchange="HOSE" } | ConvertTo-Json
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/predict" -Method Post -Body $body -ContentType "application/json"
+```
+
+Ghi chú:
+
+```text
+- exchange=UNLISTED: is_HNX không xác định, kết quả lấy trung bình 2 kịch bản HNX/HOSE kèm cảnh báo.
+- Nhập sai đơn vị hoặc số liệu ngoài vùng train: confidence=low kèm cảnh báo, không chặn.
+- Số liệu phi lý (revenue <= 0, mẫu số = 0): trả HTTP 422.
+- Diễn giải: rule-based mặc định; ?explain=shap dùng averaged TreeSHAP trên 5 base estimator.
+```
+
+### Triển khai bằng Docker
+
+Image chỉ phục vụ serving, dùng `requirements-api.txt` (không gồm torch/matplotlib/statsmodels) nên gọn. Dockerfile chỉ copy `src/api/` cùng hai artifact `xgboost_calibrated_model.pkl` và `serving_config.json`.
+
+Yêu cầu trước khi build: đã chạy `calibrate_xgboost.py` và `build_serving_config.py` để có hai artifact trên (hai file này được giữ trong git; phần còn lại của `src/output/` vẫn bị `.gitignore`).
+
+```powershell
+docker build -t financial-risk-api:latest .
+docker run --rm -p 8000:8000 financial-risk-api:latest
+```
+
+Sau khi container chạy, mở `http://127.0.0.1:8000/` (giao diện web) hoặc `http://127.0.0.1:8000/docs`. Container có sẵn `HEALTHCHECK` gọi `/health`.
+
+Các file `.dockerignore` và `.gitignore` đã được cấu hình để loại `venv/`, `Data/`, cache, và các output không cần cho serving, đồng thời vẫn giữ đúng hai artifact model cần thiết.
+
 ## Thứ Tự Chạy Nhanh
 
 Nếu chạy lại toàn bộ từ đầu:
@@ -297,6 +386,7 @@ python src/preprocessing.py
 python src/train_models.py
 python src/evaluate_models.py
 python src/calibrate_xgboost.py
+python src/api/build_serving_config.py
 ```
 
 Chạy thêm phân tích EDA:

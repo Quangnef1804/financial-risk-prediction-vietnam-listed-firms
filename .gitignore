@@ -19,6 +19,7 @@ htmlcov/
 build/
 dist/
 *.egg-info/
+.claude/
 
 # Jupyter and local checkpoints
 .ipynb_checkpoints/
@@ -35,8 +36,14 @@ Thumbs.db
 !.env.example
 
 # Generated outputs from preprocessing, analysis, and model training
-src/output/
+src/output/*
 src/output_v1.zip
+
+# Nhung giu lai artifact phuc vu API (can cho Docker deploy tu git):
+!src/output/models/
+src/output/models/*
+!src/output/models/xgboost_calibrated_model.pkl
+!src/output/models/serving_config.json
 
 # Optional: uncomment if raw or training datasets should stay local
 Data/raw/

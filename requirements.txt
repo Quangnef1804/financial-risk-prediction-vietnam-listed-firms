@@ -8,5 +8,11 @@ scipy==1.17.1
 matplotlib==3.10.8
 joblib==1.5.3
 torch
-torchvision 
+torchvision
 torchaudio --index-url https://download.pytorch.org/whl/cu128
+
+# API serving
+fastapi==0.138.2
+uvicorn[standard]==0.49.0
+shap==0.51.0
+httpx==0.28.1

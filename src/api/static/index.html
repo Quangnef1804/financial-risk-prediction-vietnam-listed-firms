@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dự báo rủi ro tài chính doanh nghiệp</title>
+<style>
+  :root {
+    --bg: #f5f6f7; --card: #ffffff; --ink: #1f2328; --muted: #5b6570;
+    --line: #d8dce1; --line-strong: #c2c8cf; --accent: #33557a; --accent-soft: #33557a22;
+    --risk: #9c2b2b; --risk-bar: #c46a6a; --ok: #2c6a44; --ok-bar: #6a9c7c;
+    --risk-bg: #fbeaea; --risk-line: #e3b6b6;
+    --ok-bg: #e9f2ec; --ok-line: #b7d4c1;
+    --warn-bg: #fbf3dd; --warn-line: #e4cd8e; --warn-ink: #7a5a12;
+    --grid: #e4e8ec;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 15px; line-height: 1.5;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 28px 20px 64px; }
+  header { border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 18px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+  .note { color: var(--muted); font-size: 13px; margin: 10px 0 18px; }
+  .note b { color: var(--ink); font-weight: 600; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+  form .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+  .field { display: flex; flex-direction: column; }
+  .field.full { grid-column: 1 / -1; }
+  label { font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+  input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 4px; background: #fff; color: var(--ink); }
+  input { text-align: right; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; min-height: 15px; text-align: right; }
+
+  .actions { display: flex; align-items: center; gap: 16px; margin-top: 18px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 500; padding: 9px 18px; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 4px; cursor: pointer; }
+  button:hover { background: #2a4767; }
+  button:disabled { opacity: .6; cursor: default; }
+  .linkbtn { background: none; border: none; color: var(--accent); padding: 0; cursor: pointer; font-size: 14px; }
+  .linkbtn:hover { background: none; text-decoration: underline; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+  .check input { width: auto; }
+
+  #result { margin-top: 22px; display: none; }
+  .verdict { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .prob { font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .pill { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 4px; border: 1px solid; }
+  .pill.risk { background: var(--risk-bg); border-color: var(--risk-line); color: var(--risk); }
+  .pill.ok { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok); }
+  .conf { font-size: 13px; color: var(--muted); }
+  .conf.low { color: var(--warn-ink); }
+
+  h3 { font-size: 14px; font-weight: 600; margin: 22px 0 8px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 8px; }
+  .panel { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+  .panel .ptitle { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .panel .pcap { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  svg { display: block; width: 100%; height: auto; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+  .reading { border-left: 3px solid var(--accent); padding: 4px 0 4px 14px; }
+  .reading p { margin: 6px 0; }
+  ul.expl, ul.recs { margin: 0; padding-left: 18px; }
+  ul.expl li, ul.recs li { margin: 4px 0; }
+  ul.recs li { margin: 6px 0; }
+
+  .warnbox { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-ink); border-radius: 5px; padding: 10px 12px; font-size: 13px; margin-top: 14px; }
+  .warnbox p { margin: 4px 0; }
+  .err { color: var(--risk); font-size: 14px; margin-top: 14px; }
+
+  @media (max-width: 560px) {
+    .wrap { padding: 20px 14px 48px; }
+    form .grid { grid-template-columns: 1fr; }
+    .prob { font-size: 28px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Dự báo rủi ro tài chính doanh nghiệp</h1>
+    <p>Ước tính khả năng doanh nghiệp có tỷ suất lợi nhuận trên doanh thu năm sau dưới 5%.</p>
+  </header>
+
+  <p class="note">Nhập số liệu theo đơn vị <b>đồng (VND)</b>, không phải tỷ đồng. Kết quả là tín hiệu sàng lọc, không thay thế phân tích chuyên sâu.</p>
+
+  <div class="card">
+    <form id="form">
+      <div class="grid">
+        <div class="field"><label for="revenue">Doanh thu thuần</label><input id="revenue" type="number" step="any" required><div class="hint" data-for="revenue"></div></div>
+        <div class="field"><label for="pre_tax_profit">Lợi nhuận trước thuế</label><input id="pre_tax_profit" type="number" step="any" required><div class="hint" data-for="pre_tax_profit"></div></div>
+        <div class="field"><label for="current_assets">Tài sản ngắn hạn</label><input id="current_assets" type="number" step="any" required><div class="hint" data-for="current_assets"></div></div>
+        <div class="field"><label for="short_term_debt">Nợ ngắn hạn</label><input id="short_term_debt" type="number" step="any" required><div class="hint" data-for="short_term_debt"></div></div>
+        <div class="field"><label for="total_assets">Tổng tài sản</label><input id="total_assets" type="number" step="any" required><div class="hint" data-for="total_assets"></div></div>
+        <div class="field"><label for="total_liabilities">Tổng nợ phải trả</label><input id="total_liabilities" type="number" step="any" required><div class="hint" data-for="total_liabilities"></div></div>
+        <div class="field full"><label for="exchange">Sàn niêm yết</label>
+          <select id="exchange"><option value="HOSE">HOSE</option><option value="HNX">HNX</option><option value="UNLISTED">Chưa niêm yết / khác</option></select>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="submit" id="submitBtn">Dự báo</button>
+        <label class="check"><input type="checkbox" id="withShap" checked> Phân tích chi tiết (SHAP)</label>
+        <button type="button" class="linkbtn" id="fillExample">Điền số liệu mẫu</button>
+      </div>
+      <div class="err" id="err"></div>
+    </form>
+  </div>
+
+  <div id="result"></div>
+</div>
+
+<script>
+const FIELDS = ["revenue","pre_tax_profit","current_assets","short_term_debt","total_assets","total_liabilities"];
+const RATIOS = ["CR","ROS","DS","TAT","SIZE"];
+const FLABEL = { CR:"Thanh khoản (CR)", ROS:"Biên lợi nhuận (ROS)", DS:"Nợ/doanh thu (DS)", TAT:"Vòng quay tài sản (TAT)", SIZE:"Quy mô (SIZE)", is_HNX:"Sàn niêm yết" };
+const vnd = new Intl.NumberFormat("vi-VN");
+
+FIELDS.forEach(id => {
+  const input = document.getElementById(id);
+  const hint = document.querySelector(`.hint[data-for="${id}"]`);
+  input.addEventListener("input", () => {
+    const v = input.valueAsNumber;
+    hint.textContent = Number.isFinite(v) ? vnd.format(v) + " đ" : "";
+  });
+});
+
+document.getElementById("fillExample").addEventListener("click", () => {
+  const s = { revenue:1e12, pre_tax_profit:8e10, current_assets:5e11, short_term_debt:3e11, total_assets:2e12, total_liabilities:9e11 };
+  for (const [k,v] of Object.entries(s)) { const i=document.getElementById(k); i.value=v; i.dispatchEvent(new Event("input")); }
+  document.getElementById("exchange").value = "HOSE";
+});
+
+document.getElementById("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = document.getElementById("err"), resultEl = document.getElementById("result");
+  err.textContent = ""; resultEl.style.display = "none";
+  const payload = {}; FIELDS.forEach(id => payload[id] = document.getElementById(id).valueAsNumber);
+  payload.exchange = document.getElementById("exchange").value;
+  const withShap = document.getElementById("withShap").checked;
+  const btn = document.getElementById("submitBtn"); btn.disabled = true; btn.textContent = "Đang tính...";
+  try {
+    const res = await fetch("/predict" + (withShap ? "?explain=shap" : ""), {
+      method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+    const data = await res.json();
+    if (!res.ok) { err.textContent = formatApiError(data); return; }
+    renderResult(data);
+  } catch (ex) { err.textContent = "Không gọi được API. Kiểm tra server đang chạy."; }
+  finally { btn.disabled = false; btn.textContent = "Dự báo"; }
+});
+
+function formatApiError(data) {
+  if (Array.isArray(data.detail)) return "Dữ liệu không hợp lệ: " + data.detail.map(d => (d.loc ? d.loc.slice(-1)[0]+": " : "") + d.msg).join("; ");
+  return typeof data.detail === "string" ? data.detail : "Yêu cầu không hợp lệ.";
+}
+
+/* ---------- Charts (SVG thuần) ---------- */
+function radarChart(bench) {
+  const cx=150, cy=142, R=95, axes = RATIOS.filter(k => bench[k]);
+  const n = axes.length;
+  const pt = (frac, i) => { const a=(i*(360/n)-90)*Math.PI/180; return [cx+R*frac*Math.cos(a), cy+R*frac*Math.sin(a)]; };
+  const poly = (frac) => axes.map((_,i)=>pt(frac,i).join(",")).join(" ");
+  let g = "";
+  [0.25,0.75,1].forEach(f => g += `<polygon points="${poly(f)}" fill="none" stroke="var(--grid)" />`);
+  g += `<polygon points="${poly(0.5)}" fill="none" stroke="#c7ccd2" stroke-dasharray="4 3" />`;
+  axes.forEach((_,i)=>{ const [x,y]=pt(1,i); g += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="var(--grid)" />`; });
+  const compPts = axes.map((k,i)=>pt(Math.max(0.04,bench[k].percentile/100),i).join(",")).join(" ");
+  g += `<polygon points="${compPts}" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2" />`;
+  axes.forEach((k,i)=>{ const [x,y]=pt(1,i); const [lx,ly]=pt(1.2,i);
+    g += `<circle cx="${x}" cy="${y}" r="2.5" fill="var(--accent)" />`;
+    const anchor = Math.abs(lx-cx)<8 ? "middle" : (lx<cx ? "end":"start");
+    g += `<text x="${lx.toFixed(1)}" y="${(ly-2).toFixed(1)}" text-anchor="${anchor}" font-size="11" font-weight="600" fill="var(--ink)">${k}</text>`;
+    g += `<text x="${lx.toFixed(1)}" y="${(ly+11).toFixed(1)}" text-anchor="${anchor}" font-size="10" fill="var(--muted)">p${bench[k].percentile}</text>`;
+  });
+  return `<svg viewBox="0 0 300 290" role="img" aria-label="Hồ sơ chỉ số so với ngành">${g}</svg>`;
+}
+
+function gauge(prob, threshold) {
+  const x0=10, x1=590, W=x1-x0, y=26, h=16;
+  const fx = v => x0 + Math.min(1,Math.max(0,v))*W;
+  const risk = prob >= threshold;
+  const fill = risk ? "var(--risk-bar)" : "var(--ok-bar)";
+  const tx = fx(threshold), px = fx(prob);
+  return `<svg viewBox="0 0 600 66" role="img" aria-label="Thước xác suất rủi ro">
+    <rect x="${x0}" y="${y}" width="${W}" height="${h}" rx="8" fill="#eef1f3" />
+    <rect x="${x0}" y="${y}" width="${(px-x0).toFixed(1)}" height="${h}" rx="8" fill="${fill}" />
+    <line x1="${tx}" y1="${y-6}" x2="${tx}" y2="${y+h+6}" stroke="#444" stroke-width="1.5" />
+    <text x="${tx}" y="${y-9}" text-anchor="middle" font-size="11" fill="var(--muted)">ngưỡng ${(threshold*100).toFixed(0)}%</text>
+    <polygon points="${px-5},${y+h+7} ${px+5},${y+h+7} ${px},${y+h+1}" fill="${risk?'var(--risk)':'var(--ok)'}" />
+    <text x="${px}" y="${y+h+22}" text-anchor="middle" font-size="12" font-weight="600" fill="${risk?'var(--risk)':'var(--ok)'}">${(prob*100).toFixed(1)}%</text>
+    <text x="${x0}" y="${y+h+22}" font-size="10" fill="var(--muted)">0%</text>
+    <text x="${x1}" y="${y+h+22}" text-anchor="end" font-size="10" fill="var(--muted)">100%</text>
+  </svg>`;
+}
+
+function shapChart(shap) {
+  const rows = shap.slice(0,6);
+  const maxAbs = Math.max(...rows.map(s=>Math.abs(s.shap))) || 1;
+  const rowH=28, top=10, H=rows.length*rowH+top+6, midX=185, half=95, labelX=6;
+  let g = `<line x1="${midX}" y1="${top-4}" x2="${midX}" y2="${H-6}" stroke="var(--line-strong)" />`;
+  rows.forEach((s,i)=>{
+    const cy = top + i*rowH + rowH/2;
+    const frac = Math.abs(s.shap)/maxAbs, w = frac*half;
+    const up = s.shap > 0;
+    const bx = up ? midX : midX - w;
+    g += `<text x="${labelX}" y="${cy+4}" font-size="11" font-weight="600" fill="var(--ink)">${s.feature}</text>`;
+    g += `<rect x="${bx.toFixed(1)}" y="${cy-8}" width="${Math.max(1,w).toFixed(1)}" height="16" rx="2" fill="${up?'var(--risk-bar)':'var(--ok-bar)'}" />`;
+    const vx = up ? midX+w+4 : midX-w-4;
+    g += `<text x="${vx.toFixed(1)}" y="${cy+4}" text-anchor="${up?'start':'end'}" font-size="10" fill="var(--muted)">${s.shap>=0?'+':''}${s.shap.toFixed(3)}</text>`;
+  });
+  return `<svg viewBox="0 0 330 ${H}" role="img" aria-label="Đóng góp SHAP từng biến">${g}</svg>`;
+}
+
+/* ---------- Nhận định như nhà phân tích ---------- */
+function analystReading(d) {
+  const pct = (d.probability*100).toFixed(1);
+  const labelText = d.label === "Risk" ? "được xếp vào nhóm CÓ rủi ro" : "được xếp vào nhóm KHÔNG rủi ro";
+  const confText = d.confidence === "low" ? "Độ tin cậy thấp — có yếu tố ngoài vùng dữ liệu huấn luyện, cần diễn giải thận trọng."
+                                          : "Độ tin cậy cao — số liệu nằm trong vùng dữ liệu huấn luyện.";
+  let paras = `<p>Mô hình ước tính xác suất rủi ro <b>${pct}%</b> (ngưỡng ${(d.threshold*100).toFixed(0)}%); doanh nghiệp ${labelText}. ${confText}</p>`;
+
+  if (d.shap && d.shap.length) {
+    const drivers = d.shap.slice(0,3).map(s => {
+      const dir = s.shap > 0 ? "làm tăng rủi ro" : "kéo giảm rủi ro";
+      const b = d.benchmark && d.benchmark[s.feature];
+      const ctx = b ? ` (ở nhóm percentile ${b.percentile} của ngành)` : "";
+      return `<li><b>${FLABEL[s.feature]||s.feature}</b> ${dir}${ctx}.</li>`;
+    }).join("");
+    paras += `<p>Các yếu tố chi phối kết quả (theo mức đóng góp SHAP, trung bình trên 5 mô hình con):</p><ul class="expl">${drivers}</ul>`;
+  } else {
+    paras += `<ul class="expl">${d.explanation.map(t=>`<li>${escapeHtml(t)}</li>`).join("")}</ul>`;
+  }
+  return `<div class="reading">${paras}</div>`;
+}
+
+function renderResult(d) {
+  const isRisk = d.label === "Risk";
+  const pct = (d.probability*100).toFixed(1) + "%";
+  const benchRows = RATIOS.filter(k=>d.benchmark[k]).map(k => {
+    const b = d.benchmark[k];
+    return `<tr><td>${FLABEL[k]}</td><td class="num">${b.value.toFixed(4)}</td><td class="num">${b.median.toFixed(4)}</td><td class="num">p${b.percentile}</td></tr>`;
+  }).join("");
+
+  let warn = "";
+  if (d.confidence === "low" || (d.warnings && d.warnings.length)) {
+    const items = (d.warnings||[]).map(w=>`<p>${escapeHtml(w)}</p>`).join("");
+    warn = `<div class="warnbox">${items || "<p>Kết quả có độ tin cậy thấp.</p>"}</div>`;
+  }
+
+  const shapPanel = (d.shap && d.shap.length)
+    ? `<div class="panel"><div class="ptitle">Đóng góp từng biến (SHAP)</div>${shapChart(d.shap)}<div class="pcap">Thanh đỏ đẩy rủi ro lên, thanh xanh kéo rủi ro xuống.</div></div>` : "";
+
+  const recs = (d.recommendations||[]).map(r=>`<li>${escapeHtml(r)}</li>`).join("");
+
+  document.getElementById("result").innerHTML = `
+    <div class="card">
+      <div class="verdict">
+        <span class="prob">${pct}</span>
+        <span class="pill ${isRisk?"risk":"ok"}">${isRisk?"Có rủi ro":"Không rủi ro"}</span>
+        <span class="conf ${d.confidence==="low"?"low":""}">độ tin cậy: ${d.confidence==="low"?"thấp":"cao"} · sàn: ${d.exchange_used}</span>
+      </div>
+      ${gauge(d.probability, d.threshold)}
+      ${warn}
+
+      <h3>Trực quan hóa</h3>
+      <div class="charts">
+        <div class="panel"><div class="ptitle">Hồ sơ chỉ số so với ngành</div>${radarChart(d.benchmark)}<div class="pcap">Càng ra ngoài = càng cao trong phân phối. Nét đứt là trung vị ngành (p50).</div></div>
+        ${shapPanel}
+      </div>
+
+      <h3>Nhận định của mô hình</h3>
+      ${analystReading(d)}
+
+      <h3>Đề xuất</h3>
+      <ul class="recs">${recs}</ul>
+
+      <h3>Chỉ số tài chính đã tính</h3>
+      <table><thead><tr><th>Chỉ số</th><th class="num">Giá trị</th><th class="num">Trung vị ngành</th><th class="num">Percentile</th></tr></thead>
+      <tbody>${benchRows}</tbody></table>
+    </div>`;
+  document.getElementById("result").style.display = "block";
+  document.getElementById("result").scrollIntoView({ behavior:"smooth", block:"nearest" });
+}
+
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c])); }
+</script>
+</body>
+</html>

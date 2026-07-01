@@ -1,0 +1,41 @@
+# Thu nho build context. Dockerfile chi COPY src/api + 2 artifact serving +
+# requirements-api.txt, nen phan con lai khong can gui vao Docker daemon.
+
+# Moi truong & VCS
+venv/
+.venv/
+env/
+ENV/
+.git/
+.gitignore
+.dockerignore
+Dockerfile
+.claude/
+
+# Cache Python
+**/__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Du lieu tho & training (khong dung khi serving)
+Data/
+tests/
+requirements.txt
+README.md
+src/*.py
+
+# Output khong can cho serving (giu lai model da hieu chuan + serving_config.json)
+src/output/*.png
+src/output/*.xlsx
+src/output/*.txt
+src/output/preprocessing/
+src/output/models/plots/
+src/output/models/*.png
+src/output/models/*.csv
+src/output/models/*.xlsx
+src/output/models/logistic_regression_model.pkl
+src/output/models/random_forest_model.pkl
+src/output/models/xgboost_model.pkl
