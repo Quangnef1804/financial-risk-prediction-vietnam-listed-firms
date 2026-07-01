@@ -230,6 +230,41 @@ python src/evaluate_models.py --models lr rf
 
 Lưu ý: Altman Z-score Proxy vẫn được tính như baseline rule-based trong bước evaluate để so sánh với các model ML.
 
+### 7. Hiệu chuẩn xác suất XGBoost (Probability Calibration)
+
+XGBoost được tune theo F2 và dùng `scale_pos_weight` nên xác suất thô từ `predict_proba` bị lệch, không phản ánh đúng tỷ lệ rủi ro thực tế. Bước này bọc XGBoost bằng `CalibratedClassifierCV` để xác suất đáng tin trước khi phục vụ ứng dụng, đồng thời tìm lại threshold tối ưu (ưu tiên F2) trên mô hình đã hiệu chuẩn.
+
+```powershell
+python src/calibrate_xgboost.py
+```
+
+Mặc định chạy cả hai phương pháp và chọn theo Brier score thấp nhất. Có thể ép một phương pháp cụ thể:
+
+```powershell
+python src/calibrate_xgboost.py --method isotonic
+python src/calibrate_xgboost.py --method sigmoid --save-method sigmoid
+```
+
+Yêu cầu trước đó: đã chạy `preprocessing.py` (có `X_*.csv`) và `train_models.py` (có `training_summary.json` chứa best_params).
+
+Cách làm và nguyên tắc chống rò rỉ:
+
+```text
+- CalibratedClassifierCV fit trên train (cv=5 nội bộ).
+- Threshold tune bằng OOF trên train (nested CV), không chạm test.
+- Metric báo cáo trên test; Brier score dùng để đo độ lệch hiệu chuẩn.
+```
+
+Output (trong `src/output/models/`):
+
+```text
+xgboost_calibrated_model.pkl   # artifact đã hiệu chuẩn, kèm threshold mới — sẵn sàng cho API
+calibration_summary.json       # Brier before/after + metric cả hai phương pháp
+plots/calibration_xgboost.png  # calibration curve: uncalibrated vs isotonic vs sigmoid
+```
+
+Artifact có cùng format với các model khác (`{model, threshold, features, input_data, ...}`) nên load được bằng joblib và dùng trực tiếp threshold đã lưu.
+
 ## Altman Z-score Proxy
 
 Do dữ liệu hiện tại không có đầy đủ các thành phần gốc của Altman Z-score như retained earnings và market value equity, project dùng proxy dựa trên các feature đã tạo:
@@ -261,6 +296,7 @@ python src/process_financial_data.py
 python src/preprocessing.py
 python src/train_models.py
 python src/evaluate_models.py
+python src/calibrate_xgboost.py
 ```
 
 Chạy thêm phân tích EDA:

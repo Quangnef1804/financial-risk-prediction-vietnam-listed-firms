@@ -681,6 +681,140 @@ MODEL_TRAINERS = {
 
 
 # ============================================================
+# Company-level Holdout Validation (GroupKFold theo Ma)
+# ============================================================
+# Pipeline chinh dung time-based split (train nam <= 2023, test nam == 2024).
+# Vi day la panel data, cung mot ma chung khoan xuat hien o ca train lan test
+# (khac nam) -> con so time-based do "nam moi cua cong ty cu". Buoc nay do them
+# kha nang tong quat cho DOANH NGHIEP MOI: GroupKFold voi groups = Ma, dam bao
+# toan bo du lieu cua mot ma chi nam trong train HOAC test cua moi fold.
+
+HOLDOUT_GROUP_COL = "Ma"
+HOLDOUT_N_SPLITS = 5
+
+
+def build_full_group_dataset(bundle: dict[str, Any]) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+    """Gop train+test (dataset 'raw' cho XGBoost) + groups=Ma de chia GroupKFold."""
+    meta_train = bundle["meta_train"]
+    meta_test = bundle["meta_test"]
+    if meta_train is None or meta_test is None:
+        raise ValueError("Thieu meta_train/meta_test (can cot 'Ma' de lam group).")
+    for name, meta in (("meta_train", meta_train), ("meta_test", meta_test)):
+        if HOLDOUT_GROUP_COL not in meta.columns:
+            raise ValueError(f"{name} khong co cot '{HOLDOUT_GROUP_COL}'.")
+
+    X_full = pd.concat([bundle["X_train_raw"], bundle["X_test_raw"]], ignore_index=True)
+    y_full = pd.concat([bundle["y_train"], bundle["y_test"]], ignore_index=True)
+    groups = pd.concat(
+        [meta_train[HOLDOUT_GROUP_COL], meta_test[HOLDOUT_GROUP_COL]], ignore_index=True
+    ).astype(str)
+
+    if not (len(X_full) == len(y_full) == len(groups)):
+        raise ValueError("So dong X_full / y_full / groups khong khop.")
+    return X_full, y_full, groups
+
+
+def _holdout_fold_metrics(y_true: pd.Series, scores: np.ndarray, threshold: float) -> dict[str, float]:
+    sk = require_sklearn()
+    y_arr = np.asarray(y_true, dtype=int)
+    y_pred = (scores >= threshold).astype(int)
+    try:
+        auc = float(sk["roc_auc_score"](y_arr, scores))
+    except ValueError:
+        auc = float("nan")
+    tn, fp, fn, tp = sk["confusion_matrix"](y_arr, y_pred, labels=[0, 1]).ravel()
+    return {
+        "auc": auc,
+        "f2": float(sk["fbeta_score"](y_arr, y_pred, beta=GRID_SEARCH_BETA, zero_division=0)),
+        "precision": float(sk["precision_score"](y_arr, y_pred, zero_division=0)),
+        "recall": float(sk["recall_score"](y_arr, y_pred, zero_division=0)),
+        "accuracy": float(sk["accuracy_score"](y_arr, y_pred)),
+        "specificity": float(tn / (tn + fp)) if (tn + fp) > 0 else float("nan"),
+        "tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp),
+    }
+
+
+def run_company_holdout_xgb(bundle: dict[str, Any], best_params: dict,
+                            n_splits: int = HOLDOUT_N_SPLITS) -> dict[str, Any] | None:
+    """
+    Company-level holdout cho XGBoost. Dung dung best_params vua tim duoc, tune
+    nguong bang OOF tren fold-train (khong cham fold-test), do metric tren cac
+    cong ty chua tung thay. Tra ve dict tom tat (de gan vao training_summary.json).
+    """
+    XGBClassifier = require_xgboost()
+    from sklearn.model_selection import GroupKFold
+
+    X_full, y_full, groups = build_full_group_dataset(bundle)
+    n_companies = int(groups.nunique())
+
+    print("\n" + "=" * 65)
+    print("COMPANY-LEVEL HOLDOUT - XGBoost (GroupKFold theo Ma)")
+    print("=" * 65)
+    print(f"Tong dong={len(X_full)} | cong ty={n_companies} | folds={n_splits}")
+    print(f"Best params: {best_params}")
+    print("-" * 65)
+
+    gkf = GroupKFold(n_splits=n_splits)
+    fold_rows: list[dict[str, Any]] = []
+
+    for fold_idx, (tr, te) in enumerate(gkf.split(X_full, y_full, groups), start=1):
+        X_tr, X_te = X_full.iloc[tr], X_full.iloc[te]
+        y_tr, y_te = y_full.iloc[tr], y_full.iloc[te]
+        g_tr, g_te = set(groups.iloc[tr]), set(groups.iloc[te])
+
+        leaked = g_tr & g_te
+        if leaked:
+            raise AssertionError(f"[Fold {fold_idx}] Ro ri cong ty giua train/test: {sorted(leaked)[:5]}")
+        if y_tr.nunique() < 2 or y_te.nunique() < 2:
+            print(f"[Fold {fold_idx}] Bo qua: mot phia chi co 1 class.")
+            continue
+
+        spw = get_scale_pos_weight(y_tr)
+        model = XGBClassifier(**best_params, random_state=42, eval_metric="logloss",
+                              n_jobs=1, scale_pos_weight=spw)
+        best_t, _ = tune_threshold_from_oof(model, X_tr, y_tr)
+        model.fit(X_tr, y_tr)
+        scores = safe_predict_scores(model, X_te)
+        m = _holdout_fold_metrics(y_te, scores, best_t)
+
+        fold_rows.append({"fold": fold_idx, "test_companies": len(g_te),
+                          "test_rows": int(len(X_te)), "threshold": round(float(best_t), 2), **m})
+        print(f"[Fold {fold_idx}] cty_test={len(g_te):4d} | dong_test={len(X_te):4d} | "
+              f"thr={best_t:.2f} | AUC={m['auc']:.4f} | F2={m['f2']:.4f} | "
+              f"P={m['precision']:.4f} | R={m['recall']:.4f}")
+
+    if not fold_rows:
+        print("[WARN] Khong fold nao chay duoc cho company-holdout.")
+        return None
+
+    per_fold = pd.DataFrame(fold_rows)
+    report_metrics = ["auc", "f2", "precision", "recall", "accuracy", "specificity"]
+    mean = {mt: float(per_fold[mt].mean()) for mt in report_metrics}
+    std = {mt: float(per_fold[mt].std(ddof=0)) for mt in report_metrics}
+
+    print("-" * 65)
+    print("TRUNG BINH QUA FOLD (doanh nghiep chua tung thay):")
+    for mt in ["auc", "f2", "precision", "recall"]:
+        print(f"  {mt.upper():11s}: {mean[mt]:.4f} ± {std[mt]:.4f}")
+
+    return {
+        "validation": "company_level_groupkfold",
+        "group_col": HOLDOUT_GROUP_COL,
+        "n_splits": n_splits,
+        "n_companies": n_companies,
+        "n_rows": int(len(X_full)),
+        "xgb_params": best_params,
+        "objective": f"F{GRID_SEARCH_BETA}",
+        "class_balance": {str(k): int(v) for k, v in y_full.value_counts().sort_index().items()},
+        "mean": mean,
+        "std": std,
+        "per_fold": fold_rows,
+        "note": ("GroupKFold theo Ma: du lieu moi ma chung khoan chi nam trong train HOAC "
+                 "test cua moi fold -> uoc luong trung thuc cho doanh nghiep moi."),
+    }
+
+
+# ============================================================
 # Summary helpers
 # ============================================================
 
@@ -700,7 +834,8 @@ def print_bundle_summary(bundle: dict[str, Any]) -> None:
     print(f"Test classes     : {bundle['y_test'].value_counts().sort_index().to_dict()}")
 
 
-def save_training_summary(bundle, requested_models, results_df, output_dir) -> None:
+def save_training_summary(bundle, requested_models, results_df, output_dir,
+                          company_holdout=None) -> None:
     summary = {
         "requested_models":     requested_models,
         "features":             bundle["features"],
@@ -718,6 +853,7 @@ def save_training_summary(bundle, requested_models, results_df, output_dir) -> N
             "[FIX 3] Luu artifact bang joblib thay pickle",
         ],
         "results": results_df.to_dict(orient="records"),
+        "company_holdout": company_holdout,
     }
     (output_dir / "training_summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -794,6 +930,7 @@ def train_and_evaluate_models(
     X_train=None, X_test=None, y_train=None, y_test=None,
     output_dir=None, *, X_train_scaled=None, X_test_scaled=None,
     meta_test=None, preprocessed_dir=None, models=None,
+    run_company_holdout=True,
 ) -> pd.DataFrame:
     requested_models = normalize_requested_models(models)
 
@@ -842,7 +979,27 @@ def train_and_evaluate_models(
 
     comparison_df.to_csv(final_output / "model_comparison.csv",  index=False)
     comparison_df.to_excel(final_output / "model_comparison.xlsx", index=False)
-    save_training_summary(bundle, requested_models, comparison_df, final_output)
+
+    # Company-level holdout cho XGBoost (neu co train xgboost) — do kha nang
+    # tong quat hoa cho doanh nghiep MOI. Ket qua gan thang vao training_summary.json.
+    holdout_summary = None
+    if run_company_holdout:
+        xgb_result = next((r for r in results if r.get("model_key") == "xgboost"), None)
+        if xgb_result is not None:
+            try:
+                best_params = json.loads(xgb_result["best_params"])
+                holdout_summary = run_company_holdout_xgb(bundle, best_params)
+                if holdout_summary is not None:
+                    print("\n" + "-" * 65)
+                    print("SO SANH XGBoost: time-based test  vs  company-holdout (DN moi)")
+                    print("-" * 65)
+                    hd = holdout_summary["mean"]
+                    for mt in ["auc", "f2", "precision", "recall"]:
+                        print(f"  {mt.upper():11s}: {float(xgb_result[mt]):.4f}  ->  {hd[mt]:.4f}")
+            except Exception as exc:
+                print(f"\n[WARN] Company-holdout that bai: {exc}")
+
+    save_training_summary(bundle, requested_models, comparison_df, final_output, holdout_summary)
     save_model_performance_chart(comparison_df, final_output)
 
     print(f"\nOutput luu tai: {final_output}")
@@ -864,6 +1021,8 @@ def main() -> None:
                         help="lr rf xgb hoac all")
     parser.add_argument("--check-only",        action="store_true",
                         help="Chi kiem tra setup, khong train.")
+    parser.add_argument("--skip-company-holdout", action="store_true",
+                        help="Bo qua buoc company-level holdout (GroupKFold theo Ma) cho XGBoost.")
     args = parser.parse_args()
 
     requested_models   = normalize_requested_models(args.models)
@@ -888,6 +1047,7 @@ def main() -> None:
             output_dir=args.output_dir,
             preprocessed_dir=preprocessed_dir,
             models=requested_models,
+            run_company_holdout=not args.skip_company_holdout,
         )
     except Exception as exc:
         print(f"\n[FATAL] {exc}")
